@@ -135,6 +135,31 @@ read_toolbox0 <- function(con, layout) {
 
 
 
+
+#' Read a Toolbox dictionary file
+#'
+#' @param con A file connection containing the Toolbox dictionary records
+#' @param layout A non-empty named list specifying the structure of the
+#'   dictionary. Each element should be named after a Toolbox tier tag. The
+#'   value of each element controls how the tier is parsed:
+#'   \describe{
+#'     \item{`character(0)`}{The tier is treated as a scalar field: at most one
+#'       value per record is expected. Records with no value will be represented
+#'       as `NA_character_`.}
+#'     \item{`list()`}{The tier is treated as a vector field: multiple values
+#'       per record are allowed. Each record's values are returned as a
+#'       `character` vector.}
+#'   }
+#'   The first element of `layout` is treated as the record marker tier (e.g.
+#'   `"lex"`). Any tiers present in the file but not listed in `layout` are
+#'   appended to the result as list-columns.
+#'
+#' @return A [tibble][tibble::tibble] with one row per record and one column
+#'   per tier. Columns specified with `character(0)` in `layout` are scalar
+#'   `character` vectors; columns specified with `list()` (and any extra tiers
+#'   found in the file) are list-columns of `character` vectors.
+#'
+#' @export
 read_toolbox_dictionary <- function(con, layout) {
   text <- readr::read_lines(con)
 

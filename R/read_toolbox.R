@@ -86,54 +86,124 @@ read_toolbox0 <- function(con, layout) {
     })
 
 
-    # handle unknown tiers
+  # handle unknown tiers
+  tiers <- enumerate_layout_tiers(layout)
+  unknown_tiers <- setdiff(levels(lines$tag), tiers$tier)
+  if (length(unknown_tiers) > 0) {
+    layout <- add_top_level_tiers(layout, unknown_tiers)
     tiers <- enumerate_layout_tiers(layout)
-    unknown_tiers <- setdiff(levels(lines$tag), tiers$tier)
-    if (length(unknown_tiers) > 0) {
-      layout <- add_top_level_tiers(layout, unknown_tiers)
-      tiers <- enumerate_layout_tiers(layout)
-    }
-    lines$is_unknown_tier <- as.character(lines$tag) %in% unknown_tiers
-    records_with_unknown_tier <- unique(lines$record_id[lines$is_unknown_tier]) + 1L
+  }
+  lines$is_unknown_tier <- as.character(lines$tag) %in% unknown_tiers
+  records_with_unknown_tier <- unique(lines$record_id[lines$is_unknown_tier]) + 1L
 
-    # assign the tier ids to each line
-    lines$tier_id <- (match(levels(lines$tag), tiers$tier) - 1L)[unclass(lines$tag)]
-    lines$is_top_level <- is.na(tiers$level[lines$tier_id + 1L])
-    lines$tier_id[lines$type < 0] <- lines$type[lines$type < 0]
+  # assign the tier ids to each line
+  lines$tier_id <- (match(levels(lines$tag), tiers$tier) - 1L)[unclass(lines$tag)]
+  lines$is_top_level <- is.na(tiers$level[lines$tier_id + 1L])
+  lines$tier_id[lines$type < 0] <- lines$type[lines$type < 0]
 
-    # parse the lines
-    result <- .Call(ffi_parse_toolbox, dplyr::filter(lines, is_top_level | n_tokens > 0L), layout, text)
+  # parse the lines
+  result <- .Call(ffi_parse_toolbox, dplyr::filter(lines, is_top_level | n_tokens > 0L), layout, text)
 
-    print(result)
+  # process lines
+  lines <- dplyr::mutate(lines,
+    type = structure(
+      1L - type,
+      levels = c("system", "untagged", "tagged"),
+      class = "factor"
+    ),
+    invalid_unicode = bitwAnd(flags, 1L) > 0L,
+    invalid_space = bitwAnd(flags, 2L) > 0L,
+    is_unknown_tier = as.character(tag) %in% unknown_tiers
+  ) |>
+  dplyr::select(
+    line, type, record_id, tag, n_tokens, invalid_unicode, invalid_space, is_unknown_tier
+  )
 
-    stop()
-
-    # process lines
-    lines <- dplyr::mutate(lines,
-      type = structure(
-        1L - type,
-        levels = c("system", "untagged", "tagged"),
-        class = "factor"
-      ),
-      invalid_unicode = bitwAnd(flags, 1L) > 0L,
-      invalid_space = bitwAnd(flags, 2L) > 0L,
-      is_unknown_tier = as.character(tag) %in% unknown_tiers
+  list(
+    lines = lines,
+    header = header,
+    record_info = dplyr::bind_cols(
+      dplyr::select(result, id, first_line, last_line),
+      result$status
     ) |>
-    dplyr::select(
-      line, type, record_id, tag, n_tokens, invalid_unicode, invalid_space, is_unknown_tier
-    )
+    dplyr::mutate(
+      unknown_tier = vctrs::vec_assign(logical(dplyr::n()), records_with_unknown_tier, TRUE)
+    ),
+    record_data = result$data
+  )
+}
 
 
-    list(
-      lines = lines,
-      header = header,
-      record_info = dplyr::bind_cols(
-        dplyr::select(result, id, first_line, last_line),
-        result$status
-      ) |>
-      dplyr::mutate(
-        unknown_tier = vctrs::vec_assign(logical(dplyr::n()), records_with_unknown_tier, TRUE)
-      ),
-      record_data = result$data
+
+read_toolbox_dictionary <- function(con, layout) {
+  text <- readr::read_lines(con)
+
+  rlang::check_required(layout)
+  rlang::is_bare_list(layout) && length(layout) > 0L && rlang::is_named(layout) || rlang::abort(
+    "`layout` must be a non-empty named list of components"
+  )
+  for (idx in seq_along(layout)) {
+    ptype <- layout[[idx]]
+
+    rlang::is_bare_character(ptype, n = 0L) || (idx > 1L && rlang::is_bare_list(ptype, n = 0L)) || rlang::abort(
+      sprintf("`layout$%s` is not a correct specification", names(layout)[[idx]])
     )
   }
+
+
+  lines <- .Call(ffi_scan_toolbox_lines, text, "lex")
+
+  lines <- vctrs::vec_slice(lines, lines$type == 0 & !is.na(lines$tag))
+  all_tags <- levels(lines$tag)
+
+  lines$payload <- sub("^\\s*\\\\\\S+\\s+(.*)\\s*$", "\\1", lines$text, perl = TRUE)
+  n_records <- max(0L, lines$record_id[nrow(lines)] + 1L)
+
+  # remove lines with empy payload
+  lines <- vctrs::vec_slice(lines, lines$payload != lines$text)
+
+  # we only care about few tags
+  lines <- lines[c("record_id", "tag", "payload")]
+  tag_values <- vctrs::vec_split(lines[c("record_id", "payload")], lines$tag)
+  tag_values <- rlang::set_names(tag_values$val, tag_values$key)
+
+  get_value_for_tag <- function(tag, unnest = FALSE) {
+    values <- tag_values[[tag]]
+
+    out <- if (!is.null(values)) {
+      sizes <- tabulate(values$record_id + 1L, n_records)
+      vctrs::vec_chop(values$payload, sizes = sizes)
+    } else {
+      sizes <- rep(0L, n_records)
+      rep(list(character()), n_records)
+    }
+
+    if (isTRUE(unnest)) {
+      all(sizes <= 1L) || {
+        record_id <- which(sizes > 1L)[[1L]] - 1L
+        id <- lines$payload[lines$tag == "lex" & lines$record_id == record_id]
+
+        cli::cli_abort("More than one value for tier {tag} in '\\lex {id}'")
+      }
+
+      out[sizes == 0] <- list(NA_character_)
+      out <- vctrs::list_unchop(out)
+    }
+
+    out
+  }
+
+  dict <- vector("list", length(layout)) |> rlang::set_names(names(layout))
+  for (idx in seq_along(layout)) {
+    ptype <- layout[[idx]]
+    nm <- names(layout)[[idx]]
+
+    dict[[idx]] <- get_value_for_tag(nm, unnest = !rlang::is_list(ptype))
+  }
+  # read all other tiers
+  for (tag in setdiff(all_tags, names(dict))) {
+    dict[[tag]] <- get_value_for_tag(tag)
+  }
+
+  tibble::new_tibble(dict)
+}

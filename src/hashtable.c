@@ -7,7 +7,7 @@
 
 // Hashtable implementation, only the items are visible to the user
 //
-// The size of the slots array is a power of two, and the capacity of the 
+// The size of the slots array is a power of two, and the capacity of the
 // item arrays is half of that size. Instead of storing the size directly,
 // we store the corresponding slot index bitmask (mask = size - 1)
 typedef struct {
@@ -19,7 +19,7 @@ typedef struct {
 typedef struct {
   hashtable_t items;
   size_t      mask;
-  slot_t*     slots; 
+  slot_t*     slots;
 } hashtable_impl_t;
 
 
@@ -32,14 +32,14 @@ static slot_t* locate_slot_for_key(slot_t* slots, str_t* keys, uint32_t mask, st
 
     // empty or occupied by key
     if (slot.index < 0 || (slot.hash == hash && str_equal(key, keys[slot.index]))) break;
-  } 
+  }
 
   return slots + loc;
 }
 
 static void resize_table(hashtable_impl_t* table, size_t size) {
   assert((size & (size - 1)) == 0);
-  assert(size < SIZE_T_MAX);
+  assert(size < SIZE_MAX);
 
   // allocate new items arrays and copy the data
   str_t* keys   = R_ALLOC(str_t, size/2);
@@ -69,7 +69,7 @@ static void resize_table(hashtable_impl_t* table, size_t size) {
   table->items.keys   = keys;
   table->items.values = values;
   table->mask         = mask;
-  table->slots        = slots;  
+  table->slots        = slots;
 }
 
 hashtable_t* hashtable_new(void) {
@@ -125,15 +125,14 @@ int hashtable_set(hashtable_t* table, str_t key, int value) {
     *slot = (slot_t) {index, hash};
 
     table0->items.keys[index] = key;
-    
+
     // rehash if needed
     if (unlikely(table0->items.count >= (table0->mask + 1)/2)) {
       resize_table(table0, (table0->mask + 1)*2);
     }
-  } 
+  }
 
   // set the value
   table0->items.values[index] = value;
   return value;
 }
-

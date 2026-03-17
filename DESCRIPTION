@@ -1,0 +1,20 @@
+Package: toolboxReader
+Title: Import Toolbox Files
+Version: 0.0.0.9000
+Authors@R:
+ person("Taras", "Zakharko", , "taras.zakharko@gmail.com", role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0001-7601-8424"))
+Description: Import Toolbox Files
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+SystemRequirements: USE_C17
+Config/testthat/edition: 3
+Depends:
+    R (>= 4.5)
+Imports:
+    rlang,
+    vctrs,
+    tibble,
+    dplyr
+License: MIT + file LICENSE
